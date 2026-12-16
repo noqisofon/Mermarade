@@ -1,0 +1,44 @@
+# 矢印キーで四角を動かし、スペースを押している間だけ金色になる。r で原点へ戻る。
+# 円は何も押さなくても回り続ける。四角は壁（±175）の外に出ない。
+player[Square x=0 y=0 size=50 color=tomato]
+orb[Circle x=120 y=100 size=30 color=orchid]
+
+left[KeyHeld key=ArrowLeft]
+right[KeyHeld key=ArrowRight]
+up[KeyHeld key=ArrowUp]
+down[KeyHeld key=ArrowDown]
+press[KeyDown key=Space]
+release[KeyUp key=Space]
+home[KeyDown key=r]
+
+goL[AddPosition target=player dx=-4]
+goR[AddPosition target=player dx=4]
+goU[AddPosition target=player dy=4]
+goD[AddPosition target=player dy=-4]
+paint[SetColor target=player color=gold]
+unpaint[SetColor target=player color=tomato]
+back[SetPosition target=player x=0 y=0]
+turn[AddRotation target=orb deg=3]
+
+# 毎フレームの最後に、位置を壁の中へ押し戻す
+pos[GetPosition target=player]
+clampx[Clamp min=-175 max=175]
+clampy[Clamp min=-175 max=175]
+fix[SetPosition target=player]
+seq[Sequence]
+
+left --> goL
+right --> goR
+up --> goU
+down --> goD
+press --> paint
+release --> unpaint
+home --> back
+Tick --> seq
+seq.then_0 --> turn
+seq.then_1 --> fix
+
+pos.x ==> clampx.x
+pos.y ==> clampy.x
+clampx ==> fix.x
+clampy ==> fix.y

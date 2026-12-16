@@ -1,0 +1,9 @@
+[package]
+name = "mermarade"
+version = "0.1.0"
+edition = "2021"
+description = "Mermarade v0.1 parser: Blueprint-style node programs as text"
+license = "Apache-2.0"
+repository = "https://github.com/noqisofon/Mermarade"
+
+[dependencies]

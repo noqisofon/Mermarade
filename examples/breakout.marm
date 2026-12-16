@@ -1,0 +1,90 @@
+# ブロック崩し。左右の矢印キーでパドルを動かす。
+# 壁とパドルで跳ね返り、ブロックに当たるとブロックが消えて得点（変数 score）が増える。
+# 下に落ちたらボールを戻す。
+
+# ---- 図形 ----
+paddle[Rect x=0 y=-170 w=70 h=12 color=steelblue]
+ball[Circle x=0 y=-100 size=14 color=gold label=false]
+bricks[Rect x=-140 y=150 w=64 h=18 count=10 cols=5 step_x=70 step_y=-28 color=tomato label=false]
+
+# ---- 初期化 ----
+BeginPlay --> init
+init[Sequence]
+init.then_0 --> setvx
+init.then_1 --> setvy
+init.then_2 --> setscore
+setvx[SetVariable name="vx" value=3]
+setvy[SetVariable name="vy" value=4]
+setscore[SetVariable name="score" value=0]
+
+# ---- パドル ----
+kl[KeyHeld key=ArrowLeft]
+kr[KeyHeld key=ArrowRight]
+padL[AddPosition target=paddle dx=-6]
+padR[AddPosition target=paddle dx=6]
+kl --> padL
+kr --> padR
+
+# パドルを壁の内側に押し戻す
+ppos[GetPosition target=paddle]
+pclamp[Clamp min=-165 max=165]
+padfix[SetPosition target=paddle y=-170]
+ppos.x ==> pclamp.x
+pclamp ==> padfix.x
+Tick --> padfix --> ballmove --> wr
+
+# ---- ボール: 毎フレーム動かしてから、判定を順に調べる ----
+gvx[GetVariable name="vx"]
+gvy[GetVariable name="vy"]
+ballmove[AddPosition target=ball]
+gvx ==> ballmove.dx
+gvy ==> ballmove.dy
+
+# 壁。外へ向かう速度を、内向きの定数に置き換える
+bpos[GetPosition target=ball]
+wr[Branch]
+wl[Branch]
+wt[Branch]
+bpos.x ==> Greater[b=190].a ==> wr.condition
+bpos.x ==> Less[b=-190].a ==> wl.condition
+bpos.y ==> Greater[b=190].a ==> wt.condition
+vxneg[SetVariable name="vx" value=-3]
+vxpos[SetVariable name="vx" value=3]
+vyneg[SetVariable name="vy" value=-4]
+wr.true --> vxneg
+wr.false --> wl ; .true --> vxpos
+wl.false --> wt ; .true --> vyneg
+wt.false --> ph ; .true --> vyup
+
+# パドル。当たったら上向きにする
+ph[Branch]
+onpad[Overlaps a=ball b=paddle]
+vyup[SetVariable name="vy" value=4]
+onpad ==> ph.condition
+ph.false --> miss ; .true --> reset --> resetvy
+
+# 下に落ちたら、ボールを戻す
+miss[Branch]
+bpos.y ==> Less[b=-190].a ==> miss.condition
+reset[SetPosition target=ball x=0 y=-100]
+resetvy[SetVariable name="vy" value=4]
+miss.false --> each
+
+# ---- ブロック: 全部を順に調べ、当たったものを消して、上下を反転して、得点を足す ----
+each[ForEach group=bricks]
+hit[Overlaps a=ball]
+c[Branch]
+kill[Hide]
+each.item ==> hit.b
+each.item ==> kill.target
+hit ==> c.condition
+each.body --> c ; .true --> kill --> flipvy --> addscore --> each.break
+
+# 当たったときの後始末
+flipvy[SetVariable name="vy"]
+gvy ==> Mul[b=-1].a ==> flipvy.value
+gscore[GetVariable name="score"]
+addscore[SetVariable name="score"]
+gscore ==> Add[b=1].a ==> addscore.value
+
+# 1フレームに壊すのは1個まで（二重反転を防ぐ）

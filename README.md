@@ -26,7 +26,7 @@ cargo test
 - `src/viewer.rs`: HTML ビューア（Rust 実装と同じ挙動の JS ランタイム入り）
 - `examples/`: `.marm` のサンプル（`breakout.marm` はブロック崩し）
 
-文法（EBNF と AST）の草案は、別途まとめています。
+文法（EBNF と AST）の草案は [docs/spec.md](docs/spec.md) にあります。
 
 ## ライセンス
 

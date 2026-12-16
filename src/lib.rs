@@ -330,8 +330,11 @@ impl<'a> Cur<'a> {
             }
         } else {
             let value = self.value()?;
-            // 値のあとは空白か閉じ括弧でなければならない（a=1b=2 を弾く）
-            if !matches!(self.peek(), Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b']') | Some(b')')) {
+            // 値のあとは空白、コメント、閉じ括弧でなければならない（a=1b=2 を弾く）
+            if !matches!(
+                self.peek(),
+                Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'#') | Some(b']') | Some(b')')
+            ) {
                 return Err(self.err("値のあとに空白か ']' が必要"));
             }
             out.push(Arg { path: full, value, span: self.span_from(astart) });
@@ -432,7 +435,8 @@ impl<'a> Cur<'a> {
         let mut out: Vec<u8> = Vec::new();
         loop {
             match self.peek() {
-                None => return Err(self.err("文字列が閉じていない")),
+                // 文字列は行をまたげない
+                None | Some(b'\n') => return Err(self.err("文字列が閉じていない")),
                 Some(b'"') => {
                     self.i += 1;
                     break;
@@ -483,8 +487,10 @@ fn parse_line(
             return Err(c.err("文が空（';' の前に文が必要）"));
         }
         let parsed = parse_stmt(&mut c, prev.as_deref());
-        out.extend(std::mem::take(&mut c.anon));
+        // 読めなかった文の無名ノードは捨てる
+        let anon = std::mem::take(&mut c.anon);
         let stmt = parsed?;
+        out.extend(anon);
         prev = match &stmt {
             Stmt::Edge { to, .. } | Stmt::Literal { to, .. } => Some(to.0.node.clone()),
             Stmt::Decl { .. } => None,
@@ -653,6 +659,10 @@ fn is_continuation(line: &str) -> bool {
         return true;
     }
     let b = t.as_bytes();
+    // パスも型名も識別子で始まる。数字で始まる行（`123`）は続きの行にしない
+    if !is_ident_start(b[0]) {
+        return false;
+    }
     let mut i = 0;
     while i < b.len() && (is_ident_char(b[i]) || b[i] == b'.') {
         i += 1;
@@ -663,6 +673,15 @@ fn is_continuation(line: &str) -> bool {
     // `パス=` で始まる行、または型名だけの行（`[` の直後で改行したとき）
     let rest = t[i..].trim_start_matches([' ', '\t']);
     b.get(i) == Some(&b'=') || rest.is_empty() || rest.starts_with('#')
+}
+
+/// E003 のメッセージ。空のパスは既定の入力ピンへの引数（`42 ==> foo`）
+fn dup_arg_message(path: &[String]) -> String {
+    if path.is_empty() {
+        "既定の入力ピンへの引数が重複している".into()
+    } else {
+        format!("引数 '{}' が重複している", path.join("."))
+    }
 }
 
 // ---------------------------------------------------------------- プログラム全体
@@ -729,7 +748,7 @@ pub fn parse(src: &str) -> Program {
                         diags.push(Diagnostic {
                             code: "E003",
                             severity: Severity::Error,
-                            message: format!("引数 '{}' が重複している", a.path.join(".")),
+                            message: dup_arg_message(&a.path),
                             span: a.span,
                         });
                     } else {
@@ -757,7 +776,7 @@ pub fn parse(src: &str) -> Program {
                                 diags.push(Diagnostic {
                                     code: "E003",
                                     severity: Severity::Error,
-                                    message: format!("引数 '{}' が重複している", a.path.join(".")),
+                                    message: dup_arg_message(&a.path),
                                     span: a.span,
                                 });
                             } else {
@@ -791,7 +810,7 @@ pub fn parse(src: &str) -> Program {
                     diags.push(Diagnostic {
                         code: "E003",
                         severity: Severity::Error,
-                        message: format!("引数 '{}' が重複している", to.0.pin.join(".")),
+                        message: dup_arg_message(&to.0.pin),
                         span,
                     });
                 } else {
@@ -1448,5 +1467,68 @@ mod tests {
         assert_eq!(codes(&parse("Add[a=1 a=2] ==> x\n")), vec!["E003"]);
         // 名前付き宣言は今まで通り
         assert!(parse("foo[Variable x=1] ; foo ==> y\n").diagnostics.is_empty());
+    }
+
+    // ---- 仕様どおりでなかった点（PR #1 のレビュー）
+
+    #[test]
+    fn string_cannot_span_lines() {
+        // 字句規則: 文字列は行をまたげない
+        let p = parse("n[T s=\"abc\n]\" ]\n");
+        assert_eq!(codes(&p), vec!["E001"]);
+        assert_eq!(p.diagnostics[0].span.line, 1);
+        assert!(p.nodes.iter().all(|n| n.name != "n"));
+        // 改行のエスケープは今まで通り使える
+        let p = parse("n[T s=\"a\\nb\"]\n");
+        assert!(p.diagnostics.is_empty());
+        assert_eq!(node(&p, "n").args[0].value, Value::String("a\nb".into()));
+        // リテラル辺でも同じ
+        assert_eq!(codes(&parse("\"abc\n\" ==> x\n")), vec!["E001", "E001"]);
+    }
+
+    #[test]
+    fn comment_right_after_value_is_a_separator() {
+        // arg どうしは sep で区切り、sep はコメントを含む
+        let p = parse("n[T a=1#c\n b=2]\n");
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        assert_eq!(node(&p, "n").args.len(), 2);
+        let p = parse("n[T a=(b=1#c\n c=2)]\n");
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        assert_eq!(node(&p, "n").args.len(), 2);
+        let p = parse("x ==> Add[b=1#c\n].a\n");
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        // 文字列の中の # はコメントではない
+        let p = parse("n[T s=\"a#b\"]\n");
+        assert_eq!(node(&p, "n").args[0].value, Value::String("a#b".into()));
+    }
+
+    #[test]
+    fn line_starting_with_number_is_not_a_continuation() {
+        // 続きの行は、空行、コメント、']'、')'、'パス=' で始まる行、型名だけの行に限る
+        // 1 行目は閉じ忘れとして E001、2 行目は普通の行として読み直して E001
+        let p = parse("n[T a=1\n123\n");
+        assert_eq!(codes(&p), vec!["E001", "E001"]);
+        let lines: Vec<usize> = p.diagnostics.iter().map(|d| d.span.line).collect();
+        assert_eq!(lines, vec![1, 2]);
+    }
+
+    #[test]
+    fn failed_statement_leaves_no_anonymous_node() {
+        // エラーがあった行は、そこまでの文を残して、残りを読まない
+        let p = parse("Add[b=1] ==> \n");
+        assert_eq!(codes(&p), vec!["E001"]);
+        assert!(p.nodes.is_empty(), "{:?}", p.nodes);
+        // エラーより前の文の無名ノードは残る
+        let p = parse("Add[b=1] ==> x ; Mul[c=2] ==> \n");
+        assert_eq!(codes(&p), vec!["E001"]);
+        assert!(p.nodes.iter().any(|n| n.name == "Add@1:1"));
+        assert!(p.nodes.iter().all(|n| !n.name.starts_with("Mul@")));
+    }
+
+    #[test]
+    fn e003_message_names_default_pin() {
+        let p = parse("1 ==> foo\n2 ==> foo\n");
+        assert_eq!(codes(&p), vec!["E003"]);
+        assert!(!p.diagnostics[0].message.contains("''"), "{}", p.diagnostics[0].message);
     }
 }

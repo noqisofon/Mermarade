@@ -34,6 +34,8 @@
 
 入力は UTF-8 のテキストで、改行（LF または CRLF）で行に分ける。文字列とコメントの中以外で ASCII 以外の文字が出てきたら構文エラーとする。
 
+位置（span の `line` と `col`、無名ノードの名前 `型@行:列`）は、行も桁も 1 始まりで数える。桁は行頭から数えた Unicode スカラー値（コードポイント）の数で、UTF-8 のバイト数でも UTF-16 の単位数でもない。`"あ"` は3桁、絵文字1つは1桁になる。タブも1桁と数え、タブ幅で展開しない。CRLF の `\r` は改行の一部で、桁に数えない。識別子と記号は ASCII だけなので、単位の違いが表に出るのは、同じ行の前の方に ASCII 以外の文字を含む文字列があるときだけである（`Add[s="あ"] ==> Mul[b=2]` の `Mul` は `Mul@1:16`）。
+
 | トークン | 規則 | 例 |
 | --- | --- | --- |
 | 識別子 | 英字か `_` で始まり、英数字か `_` が続く | `rot`, `delta_rotation`, `_x1` |
@@ -159,6 +161,7 @@ interface Endpoint {
 }
 
 interface Span { line: number; col: number; endLine: number; endCol: number; }   // 複数行の宣言では endLine が line と異なる
+                         // 行と桁は 1 始まり。桁はコードポイント単位（字句規則を参照）。endCol はその桁を含まない
 
 interface Diagnostic {
   code: string;            // E001 など

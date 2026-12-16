@@ -3,7 +3,9 @@
 //! 文法は仕様草案（EBNF と AST）に従う。ノード型・ピン名の意味は一切解釈せず、
 //! ノードと辺の集合、診断（エラーと警告）だけを返す。
 //!
-//! 位置情報の `col` と `end_col` は（終了は `end_line` の `end_col`）、1 始まりのバイト位置（`end_col` は含まない）。
+//! 位置情報の `col` と `end_col` は（終了は `end_line` の `end_col`）、1 始まりの桁（`end_col` は含まない）。
+//! 桁は行頭から数えた Unicode スカラー値（コードポイント）の数で、バイト数でも UTF-16 の単位数でもない。
+//! タブも 1 桁と数える。
 
 use std::collections::{HashMap, HashSet};
 
@@ -156,6 +158,12 @@ struct Cur<'a> {
     anon: Vec<Stmt>,
 }
 
+/// 行頭から `prefix` の直後までの桁（1 始まり）。UTF-8 の継続バイト
+/// （0b10xx_xxxx）以外を数えれば、コードポイントの数になる
+fn char_col(prefix: &[u8]) -> usize {
+    prefix.iter().filter(|&&c| (c & 0xC0) != 0x80).count() + 1
+}
+
 fn is_ident_start(c: u8) -> bool {
     c.is_ascii_alphabetic() || c == b'_'
 }
@@ -182,10 +190,11 @@ impl<'a> Cur<'a> {
         self.i > start
     }
 
-    /// `b` 内の位置を（行, 桁）にする。どちらも 1 始まり
+    /// `b` 内のバイト位置を（行, 桁）にする。どちらも 1 始まりで、桁は
+    /// 行頭からの Unicode スカラー値（コードポイント）の数で数える
     fn line_col(&self, i: usize) -> (usize, usize) {
         let k = self.starts.partition_point(|&s| s <= i).max(1) - 1;
-        (self.line0 + k, i - self.starts[k] + 1)
+        (self.line0 + k, char_col(&self.b[self.starts[k]..i]))
     }
 
     fn span_from(&self, start: usize) -> Span {

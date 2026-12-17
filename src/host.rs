@@ -1045,7 +1045,7 @@ ball ==> recolor.target
             ("s[AddRotation]\nt[Time]\nt ==> s\nu[Time]\nu ==> s.deg\n", "6 行目のデータ辺"),
         ] {
             let d = check_lines(extra);
-            assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["H006"], "{extra:?}");
+            assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["HE006"], "{extra:?}");
             let last = format!("{ROT}{extra}").lines().count();
             assert_eq!(d[0].span.line, last, "{extra:?}");
             assert!(d[0].message.contains(first), "{extra:?}: {}", d[0].message);
@@ -1109,33 +1109,33 @@ ball ==> recolor.target
 
     #[test]
     fn h001_unknown_type_and_unresolvable_implicit_node() {
-        assert_eq!(codes("a[Nope]\n"), vec!["H001"]);
-        assert_eq!(codes("Tock --> a\na[AddRotation]\n").first(), Some(&"H001"));
+        assert_eq!(codes("a[Nope]\n"), vec!["HE001"]);
+        assert_eq!(codes("Tock --> a\na[AddRotation]\n").first(), Some(&"HE001"));
     }
 
     #[test]
     fn h002_unknown_pin_or_wrong_direction() {
-        assert!(codes("Tick --> s\ns[AddRotation deg=1 nope=2]\n").contains(&"H002"));
-        assert!(codes("sq[Square]\nTick --> sq\n").contains(&"H002")); // Square に exec はない
-        assert!(codes("sq[Square]\ns[AddRotation]\nTick --> s\nsq ==> s.dx\ns ==> sq.x\n").contains(&"H002"));
-        assert!(codes("t[Time]\ns[AddPosition]\nTick --> s\nt ==> s\n").contains(&"H002")); // 入力ピン名の省略
+        assert!(codes("Tick --> s\ns[AddRotation deg=1 nope=2]\n").contains(&"HE002"));
+        assert!(codes("sq[Square]\nTick --> sq\n").contains(&"HE002")); // Square に exec はない
+        assert!(codes("sq[Square]\ns[AddRotation]\nTick --> s\nsq ==> s.dx\ns ==> sq.x\n").contains(&"HE002"));
+        assert!(codes("t[Time]\ns[AddPosition]\nTick --> s\nt ==> s\n").contains(&"HE002")); // 入力ピン名の省略
     }
 
     #[test]
     fn h003_type_mismatch() {
-        assert!(codes("t[Time]\ns[AddRotation]\nTick --> s\nt ==> s.target\n").contains(&"H003"));
-        assert_eq!(codes("sq[Square x=\"a\"]\n"), vec!["H003"]);
+        assert!(codes("t[Time]\ns[AddRotation]\nTick --> s\nt ==> s.target\n").contains(&"HE003"));
+        assert_eq!(codes("sq[Square x=\"a\"]\n"), vec!["HE003"]);
     }
 
     #[test]
     fn h004_missing_required_input() {
-        assert_eq!(codes("Tick --> s\ns[AddRotation deg=1]\n"), vec!["H004"]);
+        assert_eq!(codes("Tick --> s\ns[AddRotation deg=1]\n"), vec!["HE004"]);
     }
 
     #[test]
     fn h005_exec_fan_out_needs_sequence() {
         let src = "sq[Square]\na[AddRotation]\nb[AddRotation]\nTick --> a\nTick --> b\nsq ==> a.target\nsq ==> b.target\n";
-        assert_eq!(codes(src), vec!["H005"]);
+        assert_eq!(codes(src), vec!["HE005"]);
     }
 
     #[test]
@@ -1147,7 +1147,7 @@ ball ==> recolor.target
 
     #[test]
     fn syntax_errors_stop_before_the_host() {
-        assert_eq!(codes("a --> b c\n"), vec!["H000"]);
+        assert_eq!(codes("a --> b c\n"), vec!["HE000"]);
     }
     const KEYS: &str = "\
 p[Square x=0 y=0 size=50]
@@ -1203,7 +1203,7 @@ p ==> down.target
 
     #[test]
     fn key_event_needs_a_key() {
-        assert_eq!(codes("k[KeyDown]\n"), vec!["H004"]);
+        assert_eq!(codes("k[KeyDown]\n"), vec!["HE004"]);
     }
 
     #[test]
@@ -1243,7 +1243,7 @@ cx ==> fix.x
     #[test]
     fn get_position_needs_an_explicit_output_pin() {
         let src = "p[Square]\npos[GetPosition]\nc[Clamp]\np ==> pos.target\npos ==> c.x\n";
-        assert!(codes(src).contains(&"H002"));
+        assert!(codes(src).contains(&"HE002"));
         let ok = "p[Square]\npos[GetPosition]\nc[Clamp]\np ==> pos.target\npos.y ==> c.x\n";
         assert!(checked(ok).is_ok());
     }
@@ -1257,9 +1257,9 @@ cx ==> fix.x
         assert_eq!(tr.frames[2][0].x, 15.0);
         // 図形でないノードを指す・存在しない・図形以外の値
         let bad1 = "t[Time]\nmv[AddPosition target=t]\nTick --> mv\n";
-        assert!(codes(bad1).contains(&"H003"));
-        assert!(codes("mv[AddPosition target=ghost]\nTick --> mv\n").contains(&"H003"));
-        assert!(codes("p[Square]\nmv[AddPosition target=3]\nTick --> mv\n").contains(&"H003"));
+        assert!(codes(bad1).contains(&"HE003"));
+        assert!(codes("mv[AddPosition target=ghost]\nTick --> mv\n").contains(&"HE003"));
+        assert!(codes("p[Square]\nmv[AddPosition target=3]\nTick --> mv\n").contains(&"HE003"));
     }
 
     #[test]
@@ -1323,7 +1323,7 @@ cx ==> fix.x
         let g = check(&parse(src)).expect("ok");
         assert!(run(&g, 1).is_err());
         // 存在しないピンは検証で弾く
-        assert!(codes("g[Rect]\nfe[ForEach group=g]\nTick --> fe.stop\n").contains(&"H002"));
+        assert!(codes("g[Rect]\nfe[ForEach group=g]\nTick --> fe.stop\n").contains(&"HE002"));
     }
 
     #[test]
@@ -1341,7 +1341,7 @@ cx ==> fix.x
         let tr = run(&checked(src).unwrap(), 2).unwrap();
         assert_eq!(tr.frames[1][0].x, 5.0);
         // 既定がない型（Add は a と b がある）はエラー
-        assert!(codes("3 ==> Add\n").contains(&"H002"));
+        assert!(codes("3 ==> Add\n").contains(&"HE002"));
         let src2 = "t[Time]\nsetv[SetVariable name=\"k\"]\nTick --> setv\nt ==> setv\n";
         assert!(checked(src2).is_ok());
     }
@@ -1353,6 +1353,6 @@ cx ==> fix.x
         let tr = run(&checked(src).unwrap(), 2).unwrap();
         assert_eq!(tr.frames[1][0].x, 12.0);
         // 無名ノードの型が未知なら H001
-        assert!(codes("Nope[a=1] ==> mv.x\nmv[SetPosition]\nTick --> mv\n").contains(&"H001"));
+        assert!(codes("Nope[a=1] ==> mv.x\nmv[SetPosition]\nTick --> mv\n").contains(&"HE001"));
     }
 }

@@ -1132,6 +1132,48 @@ mod tests {
     }
 
     #[test]
+    fn e004_literal_edge_and_data_edge_into_same_input() {
+        // リテラル辺もデータ辺と同じく数える。診断は後の行にだけ付き、先の行を示す
+        let p = parse("42 ==> Add.a\nfoo ==> Add.a\n");
+        assert_eq!(codes(&p), vec!["E004"]);
+        assert_eq!(p.diagnostics[0].span.line, 2);
+        assert!(p.diagnostics[0].message.contains("1 行目のリテラル辺"), "{}", p.diagnostics[0].message);
+        // 順序が逆でも後の行に付く
+        let q = parse("foo ==> Add.a\n42 ==> Add.a\n");
+        assert_eq!(codes(&q), vec!["E004"]);
+        assert_eq!(q.diagnostics[0].span.line, 2);
+        assert!(q.diagnostics[0].message.contains("1 行目のデータ辺"), "{}", q.diagnostics[0].message);
+        // 同じ行なら桁で前後を決める
+        let r = parse("foo ==> Add.a ; 42 ==> Add.a\n");
+        assert_eq!(codes(&r), vec!["E004"]);
+        assert_eq!(r.diagnostics[0].span.col, 17);
+        // ピンを省略した同士も、パスが同じ（空）なので衝突する
+        assert_eq!(codes(&parse("42 ==> s\nfoo ==> s\n")), vec!["E004"]);
+        // 2本目以降はすべて最初の行を示す
+        let m = parse("1 ==> c.x\na ==> c.x\nb ==> c.x\n");
+        assert_eq!(codes(&m), vec!["E004", "E004"]);
+        assert!(m.diagnostics.iter().all(|d| d.message.contains("1 行目")));
+    }
+
+    #[test]
+    fn declared_argument_and_data_edge_do_not_collide() {
+        // 宣言の引数はデータ辺に負ける（エラーにしない）
+        let p = parse("a[Add a=1]\nfoo ==> a.a\n");
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    }
+
+    #[test]
+    fn literal_flag_marks_arguments_from_literal_edges() {
+        let p = parse("a[Add a=1]\n2 ==> a.b\n");
+        let a = node(&p, "a");
+        assert!(!a.args.iter().find(|x| x.path == ["a"]).unwrap().literal);
+        assert!(a.args.iter().find(|x| x.path == ["b"]).unwrap().literal);
+        assert!(to_json(&p).contains("\"literal\": true"));
+        // literal の有無は意味に含まれる
+        assert_ne!(parse("a[Add b=2]\n").semantic_key(), parse("a[Add]\n2 ==> a.b\n").semantic_key());
+    }
+
+    #[test]
     fn w001_duplicate_edge_is_merged() {
         let p = parse("a --> b\na --> b\na ==> b\n");
         assert_eq!(codes(&p), vec!["W001"]);

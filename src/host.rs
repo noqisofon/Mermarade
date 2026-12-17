@@ -980,6 +980,37 @@ ball ==> recolor.target
         }
     }
 
+    /// `s` の既定の入力ピンは `deg`。必須の target はつないでおく
+    const ROT: &str = "sq[Square]\nTick --> s\nsq ==> s.target\n";
+
+    fn check_lines(extra: &str) -> Vec<Diagnostic> {
+        checked(&format!("{ROT}{extra}")).err().unwrap_or_default()
+    }
+
+    #[test]
+    fn values_colliding_through_the_default_pin_are_errors() {
+        // 行 4 以降が衝突する。診断は後の行にだけ付き、先の行を示す
+        for (extra, first) in [
+            ("s[AddRotation deg=1]\n5 ==> s\n", "4 行目の引数"),
+            ("5 ==> s\ns[AddRotation deg=1]\n", "4 行目のリテラル辺"),
+            ("s[AddRotation]\n5 ==> s\nt[Time]\nt ==> s.deg\n", "5 行目のリテラル辺"),
+            ("s[AddRotation]\nt[Time]\nt ==> s.deg\n5 ==> s\n", "6 行目のデータ辺"),
+            ("s[AddRotation]\nt[Time]\nt ==> s\nu[Time]\nu ==> s.deg\n", "6 行目のデータ辺"),
+        ] {
+            let d = check_lines(extra);
+            assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["H006"], "{extra:?}");
+            let last = format!("{ROT}{extra}").lines().count();
+            assert_eq!(d[0].span.line, last, "{extra:?}");
+            assert!(d[0].message.contains(first), "{extra:?}: {}", d[0].message);
+        }
+    }
+
+    #[test]
+    fn declared_argument_loses_to_data_edge_through_the_default_pin() {
+        let g = checked(&format!("{ROT}s[AddRotation deg=1]\nt[Time]\nt ==> s\n")).unwrap();
+        assert_eq!(g.data_src[&("s".to_string(), "deg".to_string())].0, "t");
+    }
+
     #[test]
     fn spin_rotates_four_degrees_per_frame() {
         let g = checked(SPIN).unwrap();

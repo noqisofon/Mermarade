@@ -350,7 +350,7 @@ fn find_pin<'a>(
 /// 構文を通ったプログラムを、このホストの辞書に照らして検証する。
 pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
     if p.has_errors() {
-        return Err(vec![hd("H000", "構文エラーがあるので検証しない".into(), Span::default())]);
+        return Err(vec![hd("HE000", "構文エラーがあるので検証しない".into(), Span::default())]);
     }
     let mut diags: Vec<Diagnostic> = Vec::new();
     let mut g = Graph::default();
@@ -370,7 +370,7 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
             } else {
                 format!("'{}' は宣言がなく、同名のノード型もない", tname)
             };
-            diags.push(hd("H001", msg, n.span));
+            diags.push(hd("HE001", msg, n.span));
             continue;
         };
         for a in &n.args {
@@ -390,7 +390,7 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
                         refs.push((a.span, a.path.join("."), name.clone()));
                     }
                     _ => diags.push(hd(
-                        "H003",
+                        "HE003",
                         format!("引数 '{}' には図形のノード名を書く", a.path.join(".")),
                         a.span,
                     )),
@@ -401,19 +401,19 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
                         g.args.insert((n.name.clone(), pd.name.to_string()), v);
                     } else {
                         diags.push(hd(
-                            "H003",
+                            "HE003",
                             format!("引数 '{}' の値の型が合わない（型 {}）", a.path.join("."), td.name),
                             a.span,
                         ));
                     }
                 }
                 _ if a.path.is_empty() => diags.push(hd(
-                    "H002",
+                    "HE002",
                     format!("型 {} に既定の入力ピンはない（ピン名を書く）", td.name),
                     a.span,
                 )),
                 _ => diags.push(hd(
-                    "H002",
+                    "HE002",
                     format!("型 {} に入力ピン '{}' はない", td.name, a.path.join(".")),
                     a.span,
                 )),
@@ -426,11 +426,11 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
         match g.types.get(&name) {
             Some(t) if is_shape_type(t.name) => {}
             Some(t) => diags.push(hd(
-                "H003",
+                "HE003",
                 format!("引数 '{}' が参照する '{}' は図形ではない（型 {}）", pin, name, t.name),
                 span,
             )),
-            None => diags.push(hd("H003", format!("引数 '{}' が参照する '{}' というノードがない", pin, name), span)),
+            None => diags.push(hd("HE003", format!("引数 '{}' が参照する '{}' というノードがない", pin, name), span)),
         }
     }
 
@@ -440,7 +440,7 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
         else {
             continue; // 型が未解決の辺は、型のエラーだけを報告する
         };
-        let h2 = |r: Result<String, String>| r.map_err(|m| ("H002", m));
+        let h2 = |r: Result<String, String>| r.map_err(|m| ("HE002", m));
         let r: Result<(), (&'static str, String)> = (|| match e.kind {
             EdgeKind::Exec => {
                 let fp = h2(pin_name(&e.from, ft.exec_out))?;
@@ -456,13 +456,13 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
             EdgeKind::Data => {
                 let fp = h2(pin_name(&e.from, ft.data_out))?;
                 let fpd = find_pin(&ft, &e.from.node, &fp, PinKind::DataOut, "出力のデータピン")
-                    .map_err(|m| ("H002", m))?;
+                    .map_err(|m| ("HE002", m))?;
                 let tp = h2(pin_name(&e.to, default_data_in(tt.name)))?;
                 let tpd = find_pin(&tt, &e.to.node, &tp, PinKind::DataIn, "入力のデータピン")
-                    .map_err(|m| ("H002", m))?;
+                    .map_err(|m| ("HE002", m))?;
                 if fpd.vt != tpd.vt && fpd.vt != VT::Any && tpd.vt != VT::Any {
                     return Err((
-                        "H003",
+                        "HE003",
                         format!(
                             "'{}.{}' ({:?}) を '{}.{}' ({:?}) につなげない",
                             e.from.node, fp, fpd.vt, e.to.node, tp, tpd.vt
@@ -491,7 +491,7 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
             });
             if let Some((first, fw)) = clash {
                 diags.push(hd(
-                    "H006",
+                    "HE006",
                     format!("入力 '{}.{}' にはすでに {} 行目の{}がある", node, pin, first.line, fw.label()),
                     *span,
                 ));
@@ -503,7 +503,7 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
     for ((node, pin), targets) in &g.exec_next {
         if targets.len() > 1 {
             diags.push(hd(
-                "H005",
+                "HE005",
                 format!("'{}.{}' から実行辺が {} 本出ている（分岐には Sequence を使う）", node, pin, targets.len()),
                 spans.get(node.as_str()).copied().unwrap_or_default(),
             ));
@@ -516,7 +516,7 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
             let key = (name.clone(), pd.name.to_string());
             if !g.data_src.contains_key(&key) && !g.args.contains_key(&key) {
                 diags.push(hd(
-                    "H004",
+                    "HE004",
                     format!("'{}' の必須の入力 '{}' に接続も引数もない", name, pd.name),
                     spans.get(name.as_str()).copied().unwrap_or_default(),
                 ));
@@ -1352,7 +1352,7 @@ cx ==> fix.x
         let src = "sq[Square]\nmv[SetPosition target=sq y=0]\nTick --> mv\nAdd[a=1 b=2] ==> Mul[b=4].a ==> mv.x\n";
         let tr = run(&checked(src).unwrap(), 2).unwrap();
         assert_eq!(tr.frames[1][0].x, 12.0);
-        // 無名ノードの型が未知なら H001
+        // 無名ノードの型が未知なら HE001
         assert!(codes("Nope[a=1] ==> mv.x\nmv[SetPosition]\nTick --> mv\n").contains(&"HE001"));
     }
 }

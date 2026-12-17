@@ -33,6 +33,8 @@ pub enum Value {
 pub struct Arg {
     pub path: Vec<String>,
     pub value: Value,
+    /// リテラル辺（`42 ==> foo.value`）から来た引数は true。宣言の引数は false
+    pub literal: bool,
     pub span: Span,
 }
 
@@ -105,7 +107,7 @@ impl Program {
                 let mut args: Vec<String> = n
                     .args
                     .iter()
-                    .map(|a| format!("{:?}={:?}", a.path, a.value))
+                    .map(|a| format!("{:?}={:?}{}", a.path, a.value, if a.literal { " (literal)" } else { "" }))
                     .collect();
                 args.sort();
                 format!("{}:{:?}:{}:{:?}", n.name, n.ty, n.declared, args)
@@ -346,7 +348,7 @@ impl<'a> Cur<'a> {
             ) {
                 return Err(self.err("値のあとに空白か ']' が必要"));
             }
-            out.push(Arg { path: full, value, span: self.span_from(astart) });
+            out.push(Arg { path: full, value, literal: false, span: self.span_from(astart) });
         }
         Ok(())
     }
@@ -826,6 +828,7 @@ pub fn parse(src: &str) -> Program {
                     nodes[i].args.push(Arg {
                         path: to.0.pin,
                         value,
+                        literal: true,
                         span,
                     });
                 }
@@ -860,22 +863,34 @@ pub fn parse(src: &str) -> Program {
         }
     }
 
-    // E004: 同じ入力パスに複数のデータ辺
-    let mut first_into: HashMap<&Endpoint, usize> = HashMap::new();
+    // E004: 同じ入力パスに、データ辺とリテラル辺が合わせて2本以上。
+    // 宣言の引数は数えない（データ辺が勝つ）。最初の1本より後のものすべてに付ける
+    let mut into: Vec<(Endpoint, Span, &'static str)> = Vec::new();
+    for n in &nodes {
+        for a in n.args.iter().filter(|a| a.literal) {
+            into.push((Endpoint { node: n.name.clone(), pin: a.path.clone() }, a.span, "リテラル辺"));
+        }
+    }
     for e in edges.iter().filter(|e| e.kind == EdgeKind::Data) {
-        match first_into.get(&e.to) {
+        into.push((e.to.clone(), e.span, "データ辺"));
+    }
+    into.sort_by_key(|(_, s, _)| (s.line, s.col));
+    let mut first_into: HashMap<&Endpoint, (usize, &'static str)> = HashMap::new();
+    for (to, span, what) in &into {
+        match first_into.get(to) {
             None => {
-                first_into.insert(&e.to, e.span.line);
+                first_into.insert(to, (span.line, what));
             }
-            Some(first_line) => diags.push(Diagnostic {
+            Some((first_line, first_what)) => diags.push(Diagnostic {
                 code: "E004",
                 severity: Severity::Error,
                 message: format!(
-                    "入力 '{}' にはすでに {} 行目のデータ辺がある",
-                    display_endpoint(&e.to),
-                    first_line
+                    "入力 '{}' にはすでに {} 行目の{}がある",
+                    display_endpoint(to),
+                    first_line,
+                    first_what
                 ),
-                span: e.span,
+                span: *span,
             }),
         }
     }
@@ -955,9 +970,10 @@ pub fn to_json(p: &Program) -> String {
             .iter()
             .map(|a| {
                 format!(
-                    "{{\"path\": {}, \"value\": {}, \"span\": {}}}",
+                    "{{\"path\": {}, \"value\": {}, \"literal\": {}, \"span\": {}}}",
                     j_path(&a.path),
                     j_value(&a.value),
+                    a.literal,
                     j_span(&a.span)
                 )
             })

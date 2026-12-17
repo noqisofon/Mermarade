@@ -1,0 +1,34 @@
+# 円が sin 波を描いて右へ進み、2秒を過ぎたら金色になる
+ball[Circle x=-150 y=0 size=36 color=dodgerblue]
+box[Square x=0 y=-150 size=30 color=gray]
+
+t[Time]
+px[Mul b=60]
+px2[Add b=-150]
+wave[Sin amp=80 freq=3]
+move[SetPosition]
+late[Greater b=2]
+check[Branch]
+recolor[SetColor color=gold]
+spinbox[AddRotation deg=6]
+seq[Sequence]
+
+# 1フレームの中の順序は Sequence で決める
+Tick --> seq
+seq.then_0 --> move
+seq.then_1 --> check
+seq.then_2 --> spinbox
+
+t ==> px.a
+px ==> px2.a
+px2 ==> move.x
+t ==> wave.x
+wave ==> move.y
+ball ==> move.target
+
+t ==> late.a
+late ==> check.condition
+check.true --> recolor
+ball ==> recolor.target
+
+box ==> spinbox.target

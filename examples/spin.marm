@@ -1,0 +1,6 @@
+# 四角が回り続ける
+sq[Square x=0 y=0 size=80 color=tomato]
+spin[AddRotation deg=4]
+
+Tick --> spin
+sq ==> spin.target

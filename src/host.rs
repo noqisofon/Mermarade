@@ -265,6 +265,27 @@ pub struct Graph {
     pub args: HashMap<(String, String), Val>,
 }
 
+/// 入力ピンに値を入れるもの
+#[derive(Clone, Copy)]
+enum Input {
+    /// 宣言の引数
+    Arg,
+    /// リテラル辺（`5 ==> s`）
+    Literal,
+    /// データ辺
+    Data,
+}
+
+impl Input {
+    fn label(self) -> &'static str {
+        match self {
+            Input::Arg => "引数",
+            Input::Literal => "リテラル辺",
+            Input::Data => "データ辺",
+        }
+    }
+}
+
 fn hd(code: &'static str, message: String, span: Span) -> Diagnostic {
     Diagnostic { code, severity: Severity::Error, message, span }
 }
@@ -337,6 +358,8 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
 
     // 図形の入力ピンに「ノード名」を引数として書ける。参照先は型が出そろってから確かめる
     let mut refs: Vec<(Span, String, String)> = Vec::new();
+    // 既定ピンを解決したあとの (ノード, 入力ピン) ごとに、値を入れたもの（引数、リテラル辺、データ辺）
+    let mut inputs: HashMap<(String, String), Vec<(Span, Input)>> = HashMap::new();
 
     // 1. 型の解決。宣言のないノードは、名前を型として辞書から引く
     for n in &p.nodes {
@@ -356,6 +379,10 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
                 1 => td.pin(&a.path[0]),
                 _ => None,
             };
+            if let Some(pd) = pin.filter(|pd| pd.kind == PinKind::DataIn) {
+                let what = if a.literal { Input::Literal } else { Input::Arg };
+                inputs.entry((n.name.clone(), pd.name.to_string())).or_default().push((a.span, what));
+            }
             match pin {
                 Some(pd) if pd.kind == PinKind::DataIn && pd.vt == VT::Ref => match &a.value {
                     Value::Ident(name) => {
@@ -442,6 +469,7 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
                         ),
                     ));
                 }
+                inputs.entry((e.to.node.clone(), tp.clone())).or_default().push((e.span, Input::Data));
                 g.data_src
                     .insert((e.to.node.clone(), tp), (e.from.node.clone(), fp));
                 Ok(())
@@ -449,6 +477,25 @@ pub fn check(p: &Program) -> Result<Graph, Vec<Diagnostic>> {
         })();
         if let Err((code, msg)) = r {
             diags.push(hd(code, msg, e.span));
+        }
+    }
+
+    // 2b. 既定ピンを解決したあとで、同じ入力ピンに値が重なればエラー。
+    // 完全に同じパスの重なりはパーサーが E003/E004 にしているので、ここに来るのは既定ピン経由のもの。
+    // 宣言の引数とデータ辺の組み合わせだけは、データ辺が勝つので許す
+    for ((node, pin), mut list) in inputs {
+        list.sort_by_key(|(s, _)| (s.line, s.col));
+        for (k, (span, what)) in list.iter().enumerate() {
+            let clash = list[..k].iter().find(|(_, w)| {
+                !matches!((w, what), (Input::Arg, Input::Data) | (Input::Data, Input::Arg))
+            });
+            if let Some((first, fw)) = clash {
+                diags.push(hd(
+                    "H006",
+                    format!("入力 '{}.{}' にはすでに {} 行目の{}がある", node, pin, first.line, fw.label()),
+                    *span,
+                ));
+            }
         }
     }
 
@@ -978,6 +1025,37 @@ ball ==> recolor.target
             Ok(_) => vec![],
             Err(d) => d.iter().map(|d| d.code).collect(),
         }
+    }
+
+    /// `s` の既定の入力ピンは `deg`。必須の target はつないでおく
+    const ROT: &str = "sq[Square]\nTick --> s\nsq ==> s.target\n";
+
+    fn check_lines(extra: &str) -> Vec<Diagnostic> {
+        checked(&format!("{ROT}{extra}")).err().unwrap_or_default()
+    }
+
+    #[test]
+    fn values_colliding_through_the_default_pin_are_errors() {
+        // 行 4 以降が衝突する。診断は後の行にだけ付き、先の行を示す
+        for (extra, first) in [
+            ("s[AddRotation deg=1]\n5 ==> s\n", "4 行目の引数"),
+            ("5 ==> s\ns[AddRotation deg=1]\n", "4 行目のリテラル辺"),
+            ("s[AddRotation]\n5 ==> s\nt[Time]\nt ==> s.deg\n", "5 行目のリテラル辺"),
+            ("s[AddRotation]\nt[Time]\nt ==> s.deg\n5 ==> s\n", "6 行目のデータ辺"),
+            ("s[AddRotation]\nt[Time]\nt ==> s\nu[Time]\nu ==> s.deg\n", "6 行目のデータ辺"),
+        ] {
+            let d = check_lines(extra);
+            assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["H006"], "{extra:?}");
+            let last = format!("{ROT}{extra}").lines().count();
+            assert_eq!(d[0].span.line, last, "{extra:?}");
+            assert!(d[0].message.contains(first), "{extra:?}: {}", d[0].message);
+        }
+    }
+
+    #[test]
+    fn declared_argument_loses_to_data_edge_through_the_default_pin() {
+        let g = checked(&format!("{ROT}s[AddRotation deg=1]\nt[Time]\nt ==> s\n")).unwrap();
+        assert_eq!(g.data_src[&("s".to_string(), "deg".to_string())].0, "t");
     }
 
     #[test]

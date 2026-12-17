@@ -33,6 +33,8 @@ pub enum Value {
 pub struct Arg {
     pub path: Vec<String>,
     pub value: Value,
+    /// リテラル辺（`42 ==> foo.value`）から来た引数は true。宣言の引数は false
+    pub literal: bool,
     pub span: Span,
 }
 
@@ -105,7 +107,7 @@ impl Program {
                 let mut args: Vec<String> = n
                     .args
                     .iter()
-                    .map(|a| format!("{:?}={:?}", a.path, a.value))
+                    .map(|a| format!("{:?}={:?}{}", a.path, a.value, if a.literal { " (literal)" } else { "" }))
                     .collect();
                 args.sort();
                 format!("{}:{:?}:{}:{:?}", n.name, n.ty, n.declared, args)
@@ -346,7 +348,7 @@ impl<'a> Cur<'a> {
             ) {
                 return Err(self.err("値のあとに空白か ']' が必要"));
             }
-            out.push(Arg { path: full, value, span: self.span_from(astart) });
+            out.push(Arg { path: full, value, literal: false, span: self.span_from(astart) });
         }
         Ok(())
     }
@@ -826,6 +828,7 @@ pub fn parse(src: &str) -> Program {
                     nodes[i].args.push(Arg {
                         path: to.0.pin,
                         value,
+                        literal: true,
                         span,
                     });
                 }
@@ -860,22 +863,34 @@ pub fn parse(src: &str) -> Program {
         }
     }
 
-    // E004: 同じ入力パスに複数のデータ辺
-    let mut first_into: HashMap<&Endpoint, usize> = HashMap::new();
+    // E004: 同じ入力パスに、データ辺とリテラル辺が合わせて2本以上。
+    // 宣言の引数は数えない（データ辺が勝つ）。最初の1本より後のものすべてに付ける
+    let mut into: Vec<(Endpoint, Span, &'static str)> = Vec::new();
+    for n in &nodes {
+        for a in n.args.iter().filter(|a| a.literal) {
+            into.push((Endpoint { node: n.name.clone(), pin: a.path.clone() }, a.span, "リテラル辺"));
+        }
+    }
     for e in edges.iter().filter(|e| e.kind == EdgeKind::Data) {
-        match first_into.get(&e.to) {
+        into.push((e.to.clone(), e.span, "データ辺"));
+    }
+    into.sort_by_key(|(_, s, _)| (s.line, s.col));
+    let mut first_into: HashMap<&Endpoint, (usize, &'static str)> = HashMap::new();
+    for (to, span, what) in &into {
+        match first_into.get(to) {
             None => {
-                first_into.insert(&e.to, e.span.line);
+                first_into.insert(to, (span.line, what));
             }
-            Some(first_line) => diags.push(Diagnostic {
+            Some((first_line, first_what)) => diags.push(Diagnostic {
                 code: "E004",
                 severity: Severity::Error,
                 message: format!(
-                    "入力 '{}' にはすでに {} 行目のデータ辺がある",
-                    display_endpoint(&e.to),
-                    first_line
+                    "入力 '{}' にはすでに {} 行目の{}がある",
+                    display_endpoint(to),
+                    first_line,
+                    first_what
                 ),
-                span: e.span,
+                span: *span,
             }),
         }
     }
@@ -955,9 +970,10 @@ pub fn to_json(p: &Program) -> String {
             .iter()
             .map(|a| {
                 format!(
-                    "{{\"path\": {}, \"value\": {}, \"span\": {}}}",
+                    "{{\"path\": {}, \"value\": {}, \"literal\": {}, \"span\": {}}}",
                     j_path(&a.path),
                     j_value(&a.value),
+                    a.literal,
                     j_span(&a.span)
                 )
             })
@@ -1129,6 +1145,48 @@ mod tests {
         // 部分的に重なるだけなら、パーサーは何も言わない（ホストが決める）
         let q = parse("a ==> c.x\nb ==> c.x.y\n");
         assert!(q.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn e004_literal_edge_and_data_edge_into_same_input() {
+        // リテラル辺もデータ辺と同じく数える。診断は後の行にだけ付き、先の行を示す
+        let p = parse("42 ==> Add.a\nfoo ==> Add.a\n");
+        assert_eq!(codes(&p), vec!["E004"]);
+        assert_eq!(p.diagnostics[0].span.line, 2);
+        assert!(p.diagnostics[0].message.contains("1 行目のリテラル辺"), "{}", p.diagnostics[0].message);
+        // 順序が逆でも後の行に付く
+        let q = parse("foo ==> Add.a\n42 ==> Add.a\n");
+        assert_eq!(codes(&q), vec!["E004"]);
+        assert_eq!(q.diagnostics[0].span.line, 2);
+        assert!(q.diagnostics[0].message.contains("1 行目のデータ辺"), "{}", q.diagnostics[0].message);
+        // 同じ行なら桁で前後を決める
+        let r = parse("foo ==> Add.a ; 42 ==> Add.a\n");
+        assert_eq!(codes(&r), vec!["E004"]);
+        assert_eq!(r.diagnostics[0].span.col, 17);
+        // ピンを省略した同士も、パスが同じ（空）なので衝突する
+        assert_eq!(codes(&parse("42 ==> s\nfoo ==> s\n")), vec!["E004"]);
+        // 2本目以降はすべて最初の行を示す
+        let m = parse("1 ==> c.x\na ==> c.x\nb ==> c.x\n");
+        assert_eq!(codes(&m), vec!["E004", "E004"]);
+        assert!(m.diagnostics.iter().all(|d| d.message.contains("1 行目")));
+    }
+
+    #[test]
+    fn declared_argument_and_data_edge_do_not_collide() {
+        // 宣言の引数はデータ辺に負ける（エラーにしない）
+        let p = parse("a[Add a=1]\nfoo ==> a.a\n");
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    }
+
+    #[test]
+    fn literal_flag_marks_arguments_from_literal_edges() {
+        let p = parse("a[Add a=1]\n2 ==> a.b\n");
+        let a = node(&p, "a");
+        assert!(!a.args.iter().find(|x| x.path == ["a"]).unwrap().literal);
+        assert!(a.args.iter().find(|x| x.path == ["b"]).unwrap().literal);
+        assert!(to_json(&p).contains("\"literal\": true"));
+        // literal の有無は意味に含まれる
+        assert_ne!(parse("a[Add b=2]\n").semantic_key(), parse("a[Add]\n2 ==> a.b\n").semantic_key());
     }
 
     #[test]
